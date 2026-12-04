@@ -1,0 +1,36 @@
+# Dependencies
+node_modules/
+
+# Build output (the web build and the Windows .exe files)
+dist/
+release/
+*.tsbuildinfo
+
+# Music and recordings stay on your own computer
+*.mp3
+*.m4a
+*.aac
+*.wav
+*.flac
+*.ogg
+*.opus
+*.aif
+*.aiff
+*.webm
+
+# Environment files and local tool settings
+.env
+.env.*
+.claude/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Editor and OS files
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

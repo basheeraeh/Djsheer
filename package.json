@@ -1,0 +1,75 @@
+{
+  "name": "djsheer",
+  "private": true,
+  "version": "0.1.0",
+  "description": "DJ mixing app with Spotify-aware track sorting, beat sync and a performance pad station.",
+  "author": {
+    "name": "Djsheer"
+  },
+  "type": "module",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "app": "vite build && electron .",
+    "dist:win": "npm run build && electron-builder --win"
+  },
+  "devDependencies": {
+    "@fontsource-variable/archivo": "^5.3.0",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@types/spotify-web-playback-sdk": "^0.1.19",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
+    "idb-keyval": "^6.3.0",
+    "lucide-react": "^1.87.0",
+    "music-metadata": "^13.0.5",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "zustand": "^5.1.0"
+  },
+  "build": {
+    "appId": "app.djsheer.desktop",
+    "productName": "Djsheer",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "signExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "Djsheer-Setup-${version}.exe"
+    },
+    "portable": {
+      "artifactName": "Djsheer-${version}-portable.exe"
+    }
+  }
+}
