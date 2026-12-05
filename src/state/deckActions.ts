@@ -3,6 +3,7 @@ import { analyzeDeckBuffer } from '../audio/analyzer';
 import { ANALYSIS_VERSION } from '../audio/analysisTypes';
 import { getEngine, type MixParam, type RampShape } from '../audio/engine';
 import { beatFloor, beatIndex, beatLen, beatTime, nearestBeat, phaseOffset, type Grid } from '../lib/beats';
+import { camelotLabel } from '../lib/camelot';
 import { tempoRelation } from '../lib/compat';
 import { clamp } from '../lib/format';
 import { stopPreview } from '../spotify/player';
@@ -73,6 +74,7 @@ export async function loadTrack(id: 0 | 1, uid: string, opts: { force?: boolean 
   const file = getFile(v.localKey);
   if (!local || !file) return false;
   const { range, keylock } = st(id);
+  barAlign[id] = false;
   patchDeck(id, { ...emptyDeck(), range, keylock, loading: true, uid, localKey: v.localKey, title: v.title, artist: v.artist, art: v.art });
   try {
     await eng().resume();
@@ -136,20 +138,38 @@ async function ensureAudio() {
   if (await pauseYouTube()) toast('YouTube paused so it doesn’t play over the decks.');
 }
 
-/** Shift a paused (or playing) deck so its beats land on the other deck's beats. */
-function alignTo(id: 0 | 1) {
+/** Decks that Auto Sync lined up by bar, not just by beat, the next time they're aligned. */
+const barAlign: [boolean, boolean] = [false, false];
+
+/**
+ * Shift a paused (or playing) deck so its beats land on the other deck's beats. With `bars`,
+ * its bar starts (downbeats) land on the other deck's bar starts too, which can move it up to
+ * two bars either way.
+ */
+function alignTo(id: 0 | 1, bars = barAlign[id]) {
   const other = (1 - id) as 0 | 1;
   const me = st(id);
   const o = st(other);
   const eo = eng().decks[other];
   const em = eng().decks[id];
   if (!eo.playing || !me.bpm || !o.bpm) return;
+  barAlign[id] = false;
   const t = eng().ctx.currentTime;
   const rel = tempoRelation(o.bpm, me.bpm);
   const otherBeats = beatIndex(gridOf(o), eo.position(t)) / rel.multiplier;
   const myBeats = beatIndex(gridOf(me), em.position(t));
-  const d = phaseOffset(myBeats, otherBeats);
-  if (Math.abs(d) > 0.002) em.seek(em.position(t) + d * beatLen(gridOf(me)));
+  let d: number;
+  // Bars only line up cleanly at the same tempo, not in half or double time.
+  if (bars && rel.multiplier === 1) {
+    // Count beats from each track's first downbeat and line them up modulo a 4-beat bar.
+    const mine = (myBeats - me.downbeat) / 4;
+    const theirs = (otherBeats - o.downbeat) / 4;
+    d = phaseOffset(mine, theirs) * 4;
+  } else {
+    d = phaseOffset(myBeats, otherBeats);
+  }
+  const pos = em.position(t) + d * beatLen(gridOf(me));
+  if (Math.abs(d) > 0.002) em.seek(Math.max(0, pos < 0 ? pos + 4 * beatLen(gridOf(me)) : pos));
 }
 
 export async function togglePlay(id: 0 | 1) {
@@ -452,22 +472,60 @@ export function cycleRange(id: 0 | 1) {
   if (Math.abs(d.tempo) > range) setTempo(id, d.tempo);
 }
 
+/**
+ * Beat sync on one deck: lock it to the other deck's timeline. Its tempo is changed to match
+ * (widening its tempo range if needed) and its beats and bars are lined up with the other
+ * deck's, now if it's playing, or the moment it starts. Pressing it again unlocks the deck.
+ */
 export function toggleSync(id: 0 | 1) {
-  const me = st(id);
-  const other = (1 - id) as 0 | 1;
-  const o = st(other);
-  if (me.sync) return patchDeck(id, { sync: false });
-  if (!me.bpm || !o.bpm) return toast('Load a track on both decks to sync.', 'error');
-  const target = o.bpm * (1 + o.tempo);
-  const rel = tempoRelation(target, me.bpm);
+  if (st(id).sync) return patchDeck(id, { sync: false });
+  syncTo(id, (1 - id) as 0 | 1);
+}
+
+/**
+ * One-press beat match from the mixer: the deck you're listening to leads, and the other one
+ * follows it (see toggleSync).
+ */
+export function autoSync() {
+  if (!st(0).bpm || !st(1).bpm) return toast('Load a track on both decks, then press Auto sync.', 'error');
+  const playing = ([0, 1] as const).filter((i) => eng().decks[i].playing);
+  // Lead with the deck the crowd hears; with neither playing, deck A leads.
+  const leader: 0 | 1 = playing.length === 1 ? playing[0] : (masterDeck() ?? 0);
+  syncTo((1 - leader) as 0 | 1, leader);
+}
+
+function syncTo(follower: 0 | 1, leader: 0 | 1) {
+  const e = eng();
+  const L = st(leader);
+  const F = st(follower);
+  if (!F.bpm) return toast(`Load a track on deck ${deckName(follower)} first.`, 'error');
+  if (!L.bpm) return toast(`Load a track on deck ${deckName(leader)} to sync deck ${deckName(follower)} to it.`, 'error');
+  const target = L.bpm * (1 + L.tempo);
+  const rel = tempoRelation(target, F.bpm);
   const range = RANGES.find((r) => Math.abs(rel.stretch) <= r);
-  if (range === undefined) return toast('These tempos are too far apart to sync.', 'error');
-  if (range > me.range) patchDeck(id, { range });
-  eng().decks[id].setRate(1 + rel.stretch);
-  patchDeck(id, { tempo: rel.stretch, sync: true });
-  if (o.sync) patchDeck(other, { sync: false });
-  updateEcho(id);
-  if (eng().decks[id].playing) alignTo(id);
+  if (range === undefined) {
+    return toast(`${target.toFixed(1)} and ${F.bpm.toFixed(1)} BPM are too far apart to beat match, even at double or half time.`, 'error');
+  }
+  if (range > F.range) patchDeck(follower, { range });
+  e.decks[follower].setRate(1 + rel.stretch);
+  patchDeck(follower, { tempo: rel.stretch, sync: true });
+  if (L.sync) patchDeck(leader, { sync: false });
+  updateEcho(follower);
+
+  barAlign[follower] = true;
+  if (e.decks[follower].playing) alignTo(follower, true);
+
+  // multiplier 2: the follower's BPM doubled meets the leader's, so it plays in half time.
+  const time = rel.multiplier === 2 ? ' (half time)' : rel.multiplier === 0.5 ? ' (double time)' : '';
+  const followBpm = F.bpm * (1 + rel.stretch);
+  const keyNote = F.key && L.key && !F.keylock && Math.abs(rel.stretch) > 0.03 ? ' Turn on Key lock to keep its pitch.' : '';
+  const keys = L.key && F.key ? `, keys ${camelotLabel(L.key)} → ${camelotLabel(F.key)}` : '';
+  const when = e.decks[follower].playing
+    ? 'Beats and bars are lined up.'
+    : e.decks[leader].playing
+      ? 'Press play on it and it drops in on the beat.'
+      : `Start deck ${deckName(leader)}, then deck ${deckName(follower)}.`;
+  toast(`Deck ${deckName(follower)} now follows deck ${deckName(leader)} at ${followBpm.toFixed(1)} BPM${time}, tempo ${rel.stretch >= 0 ? '+' : ''}${(rel.stretch * 100).toFixed(1)}%${keys}. ${when}${keyNote}`);
 }
 
 // ---------- Beatgrid edits ----------

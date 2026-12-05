@@ -1,16 +1,30 @@
-import { FolderOpen, Heart, ListPlus, Loader, Lock, Pause, Play, RefreshCw, Search, Square, Trash } from 'lucide-react';
+import { ExternalLink, FolderOpen, Heart, ListPlus, Loader, Lock, Pause, Play, RefreshCw, Search, Sparkles, Square, SquarePlay, Trash } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { camelot } from '../lib/camelot';
 import { formatTime } from '../lib/format';
 import { preview, stopPreview } from '../spotify/player';
 import { enqueue } from '../state/automix';
 import { loadTrack } from '../state/deckActions';
-import { connectSpotify, forgetOffline, importDropped, importMusic, reconnectFolders, searchSpotify, selectSource } from '../state/libraryActions';
-import { toast, useDecks, useLibrary, useSpotify, type SourceId } from '../state/stores';
+import {
+  connectSpotify,
+  forgetOffline,
+  importDropped,
+  importMusic,
+  recognizeAll,
+  recognizeTrack,
+  reconnectFolders,
+  runYouTubeSearch,
+  searchSpotify,
+  selectSource,
+  undoRecognition,
+} from '../state/libraryActions';
+import { toast, useDecks, useLibrary, useSettings, useSpotify, useUi, type SourceId } from '../state/stores';
 import { useSourceTracks, type ViewTrack } from '../state/views';
 import { Art, DRAG_TYPE, EnergyBar, KeyChip } from './bits';
 import { getEngine } from '../audio/engine';
-import { pauseYouTube, playOnYouTube, useYouTubeButton } from '../youtube/player';
+import { openYouTubeSearch, pauseYouTube, playOnYouTube, playVideo, useYouTubeButton, videoUid } from '../youtube/player';
+import type { YtCandidate } from '../youtube/search';
+import { fromYouTube } from '../library/recognize';
 
 type SortCol = 'default' | 'title' | 'artist' | 'bpm' | 'key' | 'energy' | 'time';
 
@@ -69,6 +83,7 @@ function Sources() {
   const source = useLibrary((s) => s.source);
   const playlists = useLibrary((s) => s.playlists);
   const localCount = useLibrary((s) => Object.keys(s.locals).length);
+  const ytCount = useLibrary((s) => Object.values(s.locals).filter(fromYouTube).length);
   const needsReconnect = useLibrary((s) => s.needsReconnect);
   const offline = useLibrary((s) => Object.keys(s.locals).filter((k) => !s.available[k]).length);
   const sp = useSpotify();
@@ -99,6 +114,14 @@ function Sources() {
         <button className="source" onClick={forgetOffline} title="Forget tracks whose files aren't available right now">
           <Trash size={14} /> Remove {offline} offline
         </button>
+      )}
+      <h3>YouTube</h3>
+      {item(
+        'youtube',
+        'YouTube',
+        <span className="count">
+          <SquarePlay size={12} /> {ytCount}
+        </span>,
       )}
       <h3>Spotify</h3>
       {sp.status !== 'connected' ? (
@@ -146,6 +169,89 @@ function sortTracks(list: ViewTrack[], col: SortCol, dir: 1 | -1): ViewTrack[] {
   });
 }
 
+const SOURCE_NAME = { spotify: 'Spotify', itunes: 'Apple Music', cleanup: '' } as const;
+
+/** "Recognised" tag on a renamed track; clicking it puts the original name back. */
+export function RecognisedTag({ t }: { t: ViewTrack }) {
+  const r = t.recognized;
+  if (!r || !t.localKey) return null;
+  const was = `${r.original.artist ? `${r.original.artist} – ` : ''}${r.original.title}`;
+  const how = r.source === 'cleanup' ? 'Name tidied (no catalogue match)' : `Official name from ${SOURCE_NAME[r.source]}`;
+  return (
+    <button
+      className={`recog-tag${r.source === 'cleanup' ? ' tidied' : ''}`}
+      title={`${how}. The file was called “${was}”. Click to undo.`}
+      onClick={(e) => {
+        e.stopPropagation();
+        undoRecognition(t.localKey!);
+      }}
+    >
+      {r.source === 'cleanup' ? 'Tidied' : 'Recognised'}
+    </button>
+  );
+}
+
+/** One YouTube search result in the YouTube tab. */
+function VideoRow({ v }: { v: YtCandidate }) {
+  const state = useYouTubeButton(videoUid(v.videoId));
+  return (
+    <div className="video-row" onDoubleClick={() => void playVideo(v.videoId)}>
+      {v.thumb ? <img className="video-thumb" src={v.thumb} alt="" loading="lazy" /> : <span className="video-thumb" />}
+      <span className="video-text">
+        <strong title={v.title}>{v.title}</strong>
+        <small>
+          {v.channel}
+          {v.seconds ? ` · ${formatTime(v.seconds)}` : ''}
+        </small>
+      </span>
+      <button
+        className={`yt-play${state === 'playing' ? ' on' : ''}`}
+        onClick={() => void playVideo(v.videoId)}
+        aria-label={state === 'playing' ? `Pause ${v.title}` : `Play ${v.title} on YouTube`}
+      >
+        {state === 'playing' ? <Pause size={11} fill="currentColor" /> : <Play size={11} fill="currentColor" />}
+        {state === 'playing' ? 'Pause' : 'Play'}
+      </button>
+    </div>
+  );
+}
+
+/** Top of the YouTube tab: search results, or how to get them. */
+function YouTubeResults() {
+  const results = useLibrary((s) => s.ytResults);
+  const query = useLibrary((s) => s.ytQuery);
+  const hasKey = useSettings((s) => !!s.youtubeKey.trim());
+  if (!hasKey) {
+    return (
+      <div className="yt-results note">
+        <span>
+          Type a song and press Enter to search YouTube. Add your free YouTube API key in{' '}
+          <button className="link" onClick={() => useUi.setState({ settingsOpen: true })}>
+            Settings
+          </button>{' '}
+          to see the results right here.
+        </span>
+        {query.trim() && (
+          <button className="btn small" onClick={() => void openYouTubeSearch(query)}>
+            <ExternalLink size={13} /> Open search
+          </button>
+        )}
+      </div>
+    );
+  }
+  if (results === null) return null;
+  if (results === 'loading') return <div className="yt-results note">Searching YouTube…</div>;
+  if (!Array.isArray(results)) return <div className="yt-results note bad">{results.error}</div>;
+  if (!results.length) return <div className="yt-results note">YouTube found nothing for “{query.trim()}”.</div>;
+  return (
+    <div className="yt-results">
+      {results.map((v) => (
+        <VideoRow key={v.videoId} v={v} />
+      ))}
+    </div>
+  );
+}
+
 function Status({ t }: { t: ViewTrack }) {
   if (t.status === 'analyzing') return <span className="badge busy">Analysing</span>;
   if (t.status === 'pending' && t.playable) return <span className="badge">Queued</span>;
@@ -161,9 +267,13 @@ export function Library() {
   const query = useLibrary((s) => s.query);
   const findQuery = useLibrary((s) => s.findQuery);
   const finding = source === 'find';
+  const onYouTube = source === 'youtube';
+  const ytQuery = useLibrary((s) => s.ytQuery);
   const selected = useLibrary((s) => s.selected);
   const loadState = useLibrary((s) => (s.source === 'local' ? null : s.tracks[s.source]));
   const scan = useLibrary((s) => s.scan);
+  const recog = useLibrary((s) => s.recog);
+  const [naming, setNaming] = useState<string | null>(null);
   const playlists = useLibrary((s) => s.playlists);
   const previewUri = useSpotify((s) => (s.preview.paused ? null : s.preview.playingUri));
   const tracks = useSourceTracks(source);
@@ -187,10 +297,10 @@ export function Library() {
 
   const rows = useMemo(() => {
     // Search results already match what was typed; other sources filter here.
-    const q = finding ? '' : query.trim().toLowerCase();
+    const q = finding || onYouTube ? '' : query.trim().toLowerCase();
     const filtered = q ? tracks.filter((t) => `${t.title} ${t.artist} ${t.album ?? ''}`.toLowerCase().includes(q)) : tracks;
     return sortTracks(filtered, sort.col, sort.dir);
-  }, [tracks, query, sort, finding]);
+  }, [tracks, query, sort, finding, onYouTube]);
 
   const first = Math.max(0, Math.floor(scrollTop / ROW) - 6);
   const last = Math.min(rows.length, Math.ceil((scrollTop + viewH) / ROW) + 6);
@@ -207,7 +317,15 @@ export function Library() {
   );
 
   const sourceName =
-    source === 'local' ? 'Local music' : source === 'liked' ? 'Liked songs' : finding ? 'Search Spotify' : playlists.find((p) => `pl:${p.id}` === source)?.name ?? 'Playlist';
+    source === 'local'
+      ? 'Local music'
+      : onYouTube
+        ? 'YouTube'
+        : source === 'liked'
+          ? 'Liked songs'
+          : finding
+            ? 'Search Spotify'
+            : (playlists.find((p) => `pl:${p.id}` === source)?.name ?? 'Playlist');
 
   let empty: ReactNode = null;
   if (finding && !findQuery.trim())
@@ -218,6 +336,13 @@ export function Library() {
     );
   else if (loadState === 'loading') empty = <p className="empty">{finding ? 'Searching Spotify…' : 'Loading tracks from Spotify…'}</p>;
   else if (loadState && !Array.isArray(loadState)) empty = <p className="empty">{loadState.error}</p>;
+  else if (!tracks.length && onYouTube)
+    empty = (
+      <p className="empty">
+        Your YouTube downloads show up here with their official names, BPM and key, ready to load on a deck. Add the files with Add music folder or drop
+        them here; names like “Song (Official Video) [4K]” are recognised automatically.
+      </p>
+    );
   else if (!tracks.length && source === 'local')
     empty = (
       <div className="empty">
@@ -262,6 +387,17 @@ export function Library() {
               Analysing {scan.done + 1} of {scan.total}
             </span>
           )}
+          {recog.active && (
+            <span className="scan" role="status">
+              <span className="scan-bar recog" style={{ width: `${(recog.done / Math.max(1, recog.total)) * 100}%` }} />
+              Recognising {recog.done + 1} of {recog.total}
+            </span>
+          )}
+          {(source === 'local' || onYouTube) && tracks.length > 0 && !recog.active && (
+            <button className="btn small" onClick={recognizeAll} title="Find the official title and artist for tracks with messy names, like YouTube downloads">
+              <Sparkles size={13} /> Recognise names
+            </button>
+          )}
           {source !== 'local' && !finding && (
             <button className="icon-btn" onClick={() => void selectSource(source, true)} title="Reload from Spotify" aria-label="Reload playlist">
               <RefreshCw size={14} />
@@ -277,11 +413,22 @@ export function Library() {
                 aria-label="Search Spotify"
                 autoFocus
               />
+            ) : onYouTube ? (
+              <input
+                value={ytQuery}
+                placeholder="Search YouTube, then press Enter"
+                onChange={(e) => useLibrary.setState({ ytQuery: e.target.value })}
+                onKeyDown={(e) => e.key === 'Enter' && void runYouTubeSearch(ytQuery)}
+                aria-label="Search YouTube"
+                autoFocus
+              />
             ) : (
               <input value={query} placeholder="Search title, artist, album" onChange={(e) => useLibrary.setState({ query: e.target.value })} aria-label="Search tracks" />
             )}
           </label>
         </div>
+        {onYouTube && <YouTubeResults />}
+        {onYouTube && <h3 className="yt-sub">Your YouTube downloads</h3>}
         <div className="thead">
           <span className="c-art" />
           {header('title', 'Title', 'c-title')}
@@ -315,7 +462,10 @@ export function Library() {
                     </span>
                     <span className="c-title">
                       <strong>{t.title}</strong>
-                      <small>{t.artist}</small>
+                      <small>
+                        <RecognisedTag t={t} />
+                        {t.artist}
+                      </small>
                     </span>
                     <span className="c-bpm num" title={t.dataFrom === 'reccobeats' ? 'From ReccoBeats' : t.dataFrom === 'analysis' ? 'Analysed from your file' : undefined}>
                       {t.bpm ? t.bpm.toFixed(1) : '—'}
@@ -344,6 +494,22 @@ export function Library() {
                           <button className="icon-btn" disabled={!t.playable} onClick={() => enqueue([t.uid])} title="Add to Auto Mix queue" aria-label="Add to Auto Mix queue">
                             <ListPlus size={14} />
                           </button>
+                          {t.localKey && (
+                            <button
+                              className="icon-btn"
+                              disabled={naming === t.localKey}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                const k = t.localKey!;
+                                setNaming(k);
+                                void recognizeTrack(k).finally(() => setNaming(null));
+                              }}
+                              title="Find the official title and artist"
+                              aria-label={`Recognise ${t.title}`}
+                            >
+                              {naming === t.localKey ? <Loader size={13} className="spin" /> : <Sparkles size={13} />}
+                            </button>
+                          )}
                         </>
                       )}
                       {t.spotifyUri && (

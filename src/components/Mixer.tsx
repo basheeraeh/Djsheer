@@ -1,6 +1,7 @@
-import { Headphones } from 'lucide-react';
+import { Headphones, Zap } from 'lucide-react';
 import { EQ_MAX, EQ_MIN, getEngine, type MixParam } from '../audio/engine';
-import { setCueMix, setMaster, setParam, setXfader, toggleCue } from '../state/deckActions';
+import { autoSync, setCueMix, setMaster, setParam, setXfader, toggleCue } from '../state/deckActions';
+import { useDecks } from '../state/stores';
 import { useMixer, useSettings } from '../state/stores';
 import { Fader, Knob, Meter } from './controls';
 
@@ -39,11 +40,22 @@ export function Mixer() {
   const cueMix = useMixer((s) => s.cueMix);
   const cueVolume = useMixer((s) => s.cueVolume);
   const curve = useSettings((s) => s.curve);
+  const bothLoaded = useDecks((s) => s.decks.every((d) => d.bpm > 0));
+  const synced = useDecks((s) => s.decks.some((d) => d.sync));
   return (
     <section className="mixer" aria-label="Mixer">
       <div className="mixer-strips">
         <Strip id={0} />
         <div className="mixer-center">
+          <button
+            className={`auto-sync${synced ? ' on' : ''}`}
+            disabled={!bothLoaded}
+            onClick={autoSync}
+            title="Auto Sync (M): match the other deck's tempo to the one you're hearing and line up their beats and bars"
+          >
+            <Zap size={14} fill={synced ? 'currentColor' : 'none'} />
+            Auto sync
+          </button>
           <Knob label="Master" value={master} min={0} max={1} reset={0.85} onChange={setMaster} format={pct} />
           <Meter analyser={getEngine().masterAnalyser} className="master-meter" />
           <Knob label="Cue mix" value={cueMix} min={0} max={1} reset={0.25} onChange={(v) => setCueMix(v, cueVolume)} format={(v) => (v < 0.05 ? 'cue only' : v > 0.95 ? 'master only' : `${Math.round(v * 100)}% master`)} size={30} />

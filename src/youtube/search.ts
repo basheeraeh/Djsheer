@@ -14,6 +14,7 @@ export interface YtCandidate {
   title: string;
   channel: string;
   seconds?: number;
+  thumb?: string;
 }
 
 export class YouTubeError extends Error {
@@ -156,6 +157,39 @@ async function yt<T>(path: string, key: string): Promise<T> {
   if (/accessNotConfigured|SERVICE_DISABLED/i.test(reason))
     throw new YouTubeError('Turn on “YouTube Data API v3” in the Google Cloud project your key belongs to, then try again.', 'disabled');
   throw new YouTubeError(message.replace(/<[^>]+>/g, ''), 'other');
+}
+
+/** Search YouTube for anything (the YouTube tab). Results are remembered so repeats cost no quota. */
+export async function searchYouTube(query: string, key: string): Promise<YtCandidate[]> {
+  const q = query.trim();
+  const ck = `q:${q.toLowerCase()}`;
+  const cached = readCache()[ck]?.list;
+  if (cached?.length) return cached;
+  if (!key) throw new YouTubeError('Add a YouTube API key in Settings to see YouTube results here.', 'no-key');
+  type Search = {
+    items: { id: { videoId?: string }; snippet: { title: string; channelTitle: string; thumbnails?: { default?: { url: string } } } }[];
+  };
+  const found = await yt<Search>(`/search?part=snippet&type=video&videoCategoryId=10&maxResults=12&q=${encodeURIComponent(q)}`, key);
+  const list: YtCandidate[] = found.items
+    .filter((i) => i.id.videoId)
+    .map((i) => ({
+      videoId: i.id.videoId!,
+      title: decodeEntities(i.snippet.title),
+      channel: decodeEntities(i.snippet.channelTitle),
+      thumb: i.snippet.thumbnails?.default?.url,
+    }));
+  if (list.length) {
+    try {
+      type Videos = { items: { id: string; contentDetails: { duration: string } }[] };
+      const v = await yt<Videos>(`/videos?part=contentDetails&id=${list.map((c) => c.videoId).join(',')}`, key);
+      const secs = new Map(v.items.map((i) => [i.id, parseDuration(i.contentDetails.duration)]));
+      list.forEach((c) => (c.seconds = secs.get(c.videoId)));
+    } catch {
+      /* show without durations */
+    }
+    writeCache(ck, list);
+  }
+  return list;
 }
 
 /** Ranked YouTube versions of a track, best first. */

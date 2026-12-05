@@ -21,6 +21,14 @@ export function normalize(s: string): string {
 
 const tokens = (s: string) => new Set(s.split(' ').filter(Boolean));
 
+/** Word overlap of two names after normalising, 0..1. */
+export function similarity(a: string, b: string): number {
+  const na = normalize(a);
+  const nb = normalize(b);
+  if (!na || !nb) return 0;
+  return na === nb ? 1 : dice(tokens(na), tokens(nb));
+}
+
 function dice(a: Set<string>, b: Set<string>): number {
   if (!a.size || !b.size) return 0;
   let inter = 0;

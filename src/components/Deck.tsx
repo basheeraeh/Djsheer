@@ -1,4 +1,4 @@
-import { Lock, LockOpen, Pause, Play, X } from 'lucide-react';
+import { Lock, LockOpen, Pause, Play, X, Zap } from 'lucide-react';
 import { useRef, useState, type DragEvent, type PointerEvent } from 'react';
 import { getEngine } from '../audio/engine';
 import { formatPct, formatTime } from '../lib/format';
@@ -206,8 +206,14 @@ export function DeckPanel({ id }: { id: 0 | 1 }) {
             </button>
           </div>
           <div className="deck-row">
-            <button className={`pill${d.sync ? ' on' : ''}`} disabled={!loaded} onClick={() => toggleSync(id)} title="Match tempo and beats to the other deck">
-              Sync
+            <button
+              className={`pill beat-sync${d.sync ? ' on' : ''}`}
+              disabled={!loaded}
+              onClick={() => toggleSync(id)}
+              aria-pressed={d.sync}
+              title={`Beat sync (${id === 0 ? 'B' : 'N'}): lock this track to deck ${id === 0 ? 'B' : 'A'}'s timeline, matching its tempo, beats and bars. Press again to unlock.`}
+            >
+              <Zap size={12} fill={d.sync ? 'currentColor' : 'none'} /> Beat sync
             </button>
             <button className={`pill${d.keylock ? ' on' : ''}`} disabled={!loaded} onClick={() => toggleKeylock(id)} title="Key lock: change tempo without changing pitch">
               {d.keylock ? <Lock size={12} /> : <LockOpen size={12} />} Key lock

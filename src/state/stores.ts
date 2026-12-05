@@ -4,9 +4,11 @@ import type { TrackAnalysis, WaveDetail } from '../audio/analysisTypes';
 import type { CueMode, MixParam, RampShape, XfaderCurve } from '../audio/engine';
 import type { MusicalKey } from '../lib/camelot';
 import type { SortMode } from '../lib/compat';
+import type { Recognition } from '../library/recognize';
 import type { SpotifyPlaylist, SpotifyTrack, SpotifyUser } from '../spotify/api';
 import type { Features } from '../spotify/reccobeats';
 import type { PreviewState } from '../spotify/player';
+import type { YtCandidate } from '../youtube/search';
 
 // ---------- Library ----------
 
@@ -23,10 +25,14 @@ export interface LocalTrack {
   status: 'pending' | 'analyzing' | 'done' | 'error';
   error?: string;
   cues?: { cue?: number; hot: (number | null)[] };
+  /** The official name found for a messy one (e.g. a YouTube download), with the old name kept. */
+  recognized?: Recognition;
+  /** A name lookup already ran (or was undone), so it isn't repeated automatically. */
+  recogTried?: boolean;
 }
 
-/** 'find' holds the results of a Spotify catalogue search. */
-export type SourceId = 'local' | 'liked' | 'find' | `pl:${string}`;
+/** 'find' holds the results of a Spotify catalogue search; 'youtube' is the YouTube tab. */
+export type SourceId = 'local' | 'youtube' | 'liked' | 'find' | `pl:${string}`;
 export type PlaylistLoad = SpotifyTrack[] | 'loading' | { error: string };
 
 interface LibraryState {
@@ -39,9 +45,12 @@ interface LibraryState {
   source: SourceId;
   query: string;
   findQuery: string;
+  ytQuery: string;
+  ytResults: YtCandidate[] | 'loading' | { error: string } | null;
   groupByTempo: boolean;
   selected: string | null;
   scan: { total: number; done: number; active: boolean };
+  recog: { total: number; done: number; active: boolean };
   needsReconnect: boolean;
 }
 
@@ -55,9 +64,12 @@ export const useLibrary = create<LibraryState>(() => ({
   source: 'local',
   query: '',
   findQuery: '',
+  ytQuery: '',
+  ytResults: null,
   groupByTempo: false,
   selected: null,
   scan: { total: 0, done: 0, active: false },
+  recog: { total: 0, done: 0, active: false },
   needsReconnect: false,
 }));
 
@@ -197,6 +209,7 @@ export type PadQuantize = 'off' | '1/16' | '1/8' | '1/4';
 
 export interface Settings {
   reccobeats: boolean;
+  autoRecognize: boolean; // look up official names for messy (YouTube-style) file names
   autoGain: boolean;
   quantize: boolean;
   curve: XfaderCurve;
@@ -213,6 +226,7 @@ export const useSettings = create<Settings>()(
   persist(
     (): Settings => ({
       reccobeats: true,
+      autoRecognize: true,
       autoGain: true,
       quantize: true,
       curve: 'smooth',

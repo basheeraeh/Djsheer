@@ -206,6 +206,12 @@ export function SettingsDialog() {
           checked={s.reccobeats}
           onChange={(v) => useSettings.setState({ reccobeats: v })}
         />
+        <Toggle
+          label="Recognise track names"
+          hint="Tidies names like “Song (Official Video) [4K]” from YouTube downloads and looks up the official title and artist in Spotify (when connected) or Apple’s free iTunes search. Only names are sent."
+          checked={s.autoRecognize}
+          onChange={(v) => useSettings.setState({ autoRecognize: v })}
+        />
         <Toggle label="Auto gain" hint="Level each track as it loads so volumes match." checked={s.autoGain} onChange={(v) => useSettings.setState({ autoGain: v })} />
         <Toggle label="Quantize" hint="Snap cues, loops and jumps to the beatgrid." checked={s.quantize} onChange={(v) => useSettings.setState({ quantize: v })} />
         <button className="btn" onClick={() => void reconnectFolders()}>
@@ -242,7 +248,8 @@ const SHORTCUTS: [string[][], string][] = [
   [[['`']], 'Next pad mode (Shift for previous)'],
   [[['T'], ['Y']], 'Cue deck A / B (hold to preview)'],
   [[['G'], ['H']], 'Play or pause deck A / B'],
-  [[['B'], ['N']], 'Sync deck A / B'],
+  [[['B'], ['N']], 'Beat sync deck A / B to the other deck'],
+  [[['M']], 'Auto Sync: match tempo, beats and bars'],
   [[['←', '→']], 'Move the crossfader (Shift for fine steps)'],
   [[['?']], 'Show this list'],
 ];

@@ -81,12 +81,40 @@ export async function playOnYouTube(t: YtRequest) {
     toast('Pick the right video from YouTube’s results. Add a YouTube API key in Settings to skip straight to the best match.');
   }
 
+  await openUrl(url, t.uid);
+}
+
+async function openUrl(url: string, uid: string) {
+  const yt = bridge();
   if (yt) {
-    useYouTube.setState({ uid: t.uid });
+    useYouTube.setState({ uid });
     await yt.open(url);
   } else {
     window.open(url, '_blank', 'noopener');
   }
+}
+
+/** The YouTube tab's uid for a video, so its play button can show its state. */
+export const videoUid = (videoId: string) => `yt:${videoId}`;
+
+/** Play a YouTube video from the YouTube tab, or pause/resume it if it's already playing. */
+export async function playVideo(videoId: string) {
+  const uid = videoUid(videoId);
+  const yt = bridge();
+  const s = useYouTube.getState();
+  if (yt && s.open && s.uid === uid) {
+    if (s.playing) await yt.pause();
+    else await yt.resume();
+    return;
+  }
+  const p = useSpotify.getState().preview;
+  if (p.playingUri && !p.paused) await stopPreview().catch(() => undefined);
+  await openUrl(watchUrl(videoId), uid);
+}
+
+/** Open YouTube's own search results (when there's no API key to show results in Djsheer). */
+export async function openYouTubeSearch(query: string) {
+  await openUrl(`https://www.youtube.com/results?search_query=${encodeURIComponent(query.trim())}`, `ytq:${query.trim()}`);
 }
 
 /** Pause the YouTube window if it's playing; resolves whether anything was paused. */

@@ -16,11 +16,14 @@ import {
   type FoundFile,
 } from '../library/local';
 import { buildMatcher } from '../library/match';
+import { looksLikeYouTube, recognize } from '../library/recognize';
 import * as api from '../spotify/api';
 import * as auth from '../spotify/auth';
 import { onPreviewState } from '../spotify/player';
 import { fetchFeatures, type Features } from '../spotify/reccobeats';
-import { toast, useLibrary, useSettings, useSpotify, useUi, type LocalTrack, type PlaylistLoad, type SourceId } from './stores';
+import { openYouTubeSearch } from '../youtube/player';
+import { searchYouTube } from '../youtube/search';
+import { patchDeck, toast, useDecks, useLibrary, useSettings, useSpotify, useUi, type LocalTrack, type PlaylistLoad, type SourceId } from './stores';
 
 const files = new Map<string, File>();
 export const getFile = (key: string) => files.get(key);
@@ -53,6 +56,7 @@ export async function initLibrary() {
   const folders = await savedFolders();
   useLibrary.setState({ needsReconnect: Object.keys(fixed).length > 0 && !found.length && folders.length > 0 });
   recomputeMatches();
+  autoRecognize(Object.values(useLibrary.getState().locals));
 }
 
 async function ingest(found: FoundFile[], announce = true) {
@@ -79,6 +83,7 @@ async function ingest(found: FoundFile[], announce = true) {
   saveLocals();
   recomputeMatches();
   pumpAnalysis();
+  autoRecognize(fresh.map((f) => locals[fileKey(f.file)]));
   if (announce) {
     toast(
       fresh.length
@@ -141,6 +146,113 @@ export function reanalyze(key: string) {
   pumpAnalysis();
 }
 
+// ---------- Track name recognition ----------
+
+const recogQueue: string[] = [];
+let recogging = false;
+
+/** Tracks whose names look like YouTube downloads and haven't been looked up yet. */
+const needsName = (t: LocalTrack) => !t.recognized && !t.recogTried && looksLikeYouTube(t.title, t.artist, t.path);
+
+function autoRecognize(list: (LocalTrack | undefined)[]) {
+  if (!useSettings.getState().autoRecognize) return;
+  queueRecognition(list.filter((t): t is LocalTrack => !!t && needsName(t)).map((t) => t.key));
+}
+
+function queueRecognition(keys: string[]) {
+  for (const k of keys) if (!recogQueue.includes(k)) recogQueue.push(k);
+  if (keys.length) void pumpRecognition();
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function pumpRecognition(): Promise<number> {
+  if (recogging) return 0;
+  recogging = true;
+  let done = 0;
+  let named = 0;
+  try {
+    while (recogQueue.length) {
+      useLibrary.setState({ recog: { total: done + recogQueue.length, done, active: true } });
+      const key = recogQueue.shift()!;
+      const t = useLibrary.getState().locals[key];
+      if (!t) continue;
+      const spotify = useSpotify.getState().status === 'connected';
+      try {
+        if (await recognizeOne(t, spotify)) named++;
+      } catch (e) {
+        recogQueue.length = 0;
+        toast(`Couldn’t look up track names: ${errMsg(e)}`, 'error');
+        break;
+      }
+      done++;
+      // Apple's search allows about 20 lookups a minute; Spotify's limits are far looser.
+      if (recogQueue.length) await sleep(spotify ? 150 : 3200);
+    }
+  } finally {
+    recogging = false;
+    useLibrary.setState({ recog: { total: done, done, active: false } });
+  }
+  if (done > 1) toast(named ? `Recognised ${named} of ${done} track names.` : 'No better names found for those tracks.');
+  return named;
+}
+
+async function recognizeOne(t: LocalTrack, spotify: boolean): Promise<boolean> {
+  const r = await recognize(t, spotify);
+  const current = useLibrary.getState().locals[t.key];
+  if (!current) return false;
+  if (!r) {
+    updateLocal(t.key, { recogTried: true });
+    return false;
+  }
+  updateLocal(t.key, { title: r.title, artist: r.artist, album: r.album, art: r.art, isrc: r.isrc, recognized: r, recogTried: true });
+  renameOnDecks(t.key, r.title, r.artist, r.art);
+  recomputeMatches();
+  return r.source !== 'cleanup';
+}
+
+function renameOnDecks(key: string, title: string, artist: string, art?: string) {
+  useDecks.getState().decks.forEach((d, i) => {
+    if (d.localKey === key) patchDeck(i as 0 | 1, { title, artist, art });
+  });
+}
+
+/** Look up the official name of one track now, even if it was looked up before. */
+export async function recognizeTrack(key: string) {
+  const t = useLibrary.getState().locals[key];
+  if (!t) return;
+  const base = t.recognized ? { ...t, ...t.recognized.original } : t;
+  try {
+    const before = t.recognized ? `${t.recognized.original.artist} – ${t.recognized.original.title}` : `${t.artist} – ${t.title}`;
+    const found = await recognizeOne(base, useSpotify.getState().status === 'connected');
+    const now = useLibrary.getState().locals[key];
+    if (found && now) toast(`Recognised “${before.replace(/^ – /, '')}” as ${now.artist} – ${now.title}.`);
+    else if (now?.recognized) toast(`No catalogue match, so the name was just tidied: ${now.artist ? `${now.artist} – ` : ''}${now.title}.`);
+    else toast('That name already looks right, and no better match was found.');
+  } catch (e) {
+    toast(`Couldn’t look up the name: ${errMsg(e)}`, 'error');
+  }
+}
+
+/** Look up names for every track that looks like a YouTube download (or has no artist). */
+export function recognizeAll() {
+  const list = Object.values(useLibrary.getState().locals).filter((t) => !t.recognized && (looksLikeYouTube(t.title, t.artist, t.path) || !t.artist.trim()));
+  if (!list.length) return toast('Every track name already looks tidy.');
+  if (useSpotify.getState().status !== 'connected' && list.length > 5)
+    toast(`Looking up ${list.length} names. Without Spotify connected this takes about 3 seconds a track.`);
+  queueRecognition(list.map((t) => t.key));
+}
+
+/** Put a track's original name back. */
+export function undoRecognition(key: string) {
+  const t = useLibrary.getState().locals[key];
+  if (!t?.recognized) return;
+  const o = t.recognized.original;
+  updateLocal(key, { title: o.title, artist: o.artist, album: o.album, art: o.art, isrc: o.isrc, recognized: undefined, recogTried: true });
+  renameOnDecks(key, o.title, o.artist, o.art);
+  recomputeMatches();
+}
+
 // ---------- Spotify ----------
 
 export async function initSpotify() {
@@ -189,7 +301,7 @@ function setTracks(source: SourceId, v: PlaylistLoad | undefined) {
 
 export async function selectSource(source: SourceId, force = false) {
   useLibrary.setState({ source, selected: null });
-  if (source === 'local' || source === 'find') return;
+  if (source === 'local' || source === 'find' || source === 'youtube') return;
   const existing = useLibrary.getState().tracks[source];
   if (!force && (Array.isArray(existing) || existing === 'loading')) return;
   setTracks(source, 'loading');
@@ -205,6 +317,31 @@ export async function selectSource(source: SourceId, force = false) {
     setTracks(source, {
       error: denied ? 'Spotify only shares the tracks of playlists you own or collaborate on.' : errMsg(e),
     });
+  }
+}
+
+// ---------- YouTube search (the YouTube tab) ----------
+
+let ytSeq = 0;
+
+/** Search YouTube with the user's API key; without one, YouTube's own search opens instead. */
+export async function runYouTubeSearch(q: string) {
+  const text = q.trim();
+  useLibrary.setState({ ytQuery: q });
+  if (!text) return useLibrary.setState({ ytResults: null });
+  const key = useSettings.getState().youtubeKey.trim();
+  if (!key) {
+    useLibrary.setState({ ytResults: null });
+    await openYouTubeSearch(text);
+    return;
+  }
+  const mine = ++ytSeq;
+  useLibrary.setState({ ytResults: 'loading' });
+  try {
+    const list = await searchYouTube(text, key);
+    if (mine === ytSeq) useLibrary.setState({ ytResults: list });
+  } catch (e) {
+    if (mine === ytSeq) useLibrary.setState({ ytResults: { error: errMsg(e) } });
   }
 }
 

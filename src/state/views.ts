@@ -3,6 +3,7 @@ import { useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { keyFromSpotify } from '../lib/camelot';
 import type { MixTrack } from '../lib/compat';
+import { fromYouTube, type Recognition } from '../library/recognize';
 import type { SpotifyTrack } from '../spotify/api';
 import { useLibrary, type LocalTrack, type SourceId } from './stores';
 
@@ -20,6 +21,8 @@ export interface ViewTrack extends MixTrack {
   spotifyUri?: string;
   dataFrom: 'analysis' | 'reccobeats' | null;
   status?: LocalTrack['status'];
+  /** Set when the file's messy name was replaced with an official one. */
+  recognized?: Recognition;
 }
 
 type LibSlice = Pick<ReturnType<typeof useLibrary.getState>, 'locals' | 'available' | 'tracks' | 'features' | 'matches'>;
@@ -40,6 +43,7 @@ export function localView(t: LocalTrack, available: boolean): ViewTrack {
     energy: a?.energy,
     dataFrom: a ? 'analysis' : null,
     status: t.status,
+    recognized: t.recognized,
   };
 }
 
@@ -72,6 +76,7 @@ export function spotifyView(t: SpotifyTrack, lib: LibSlice): ViewTrack {
 
 export function sourceTracks(lib: LibSlice, source: SourceId): ViewTrack[] {
   if (source === 'local') return Object.values(lib.locals).map((t) => localView(t, !!lib.available[t.key]));
+  if (source === 'youtube') return Object.values(lib.locals).filter(fromYouTube).map((t) => localView(t, !!lib.available[t.key]));
   const loaded = lib.tracks[source];
   if (!Array.isArray(loaded)) return [];
   return loaded.map((t) => spotifyView(t, lib));
@@ -88,6 +93,12 @@ const pick = (s: LibSlice): LibSlice => ({
 export function useSourceTracks(source: SourceId): ViewTrack[] {
   const lib = useLibrary(useShallow(pick));
   return useMemo(() => sourceTracks(lib, source), [lib, source]);
+}
+
+/** allKnownTracks as a hook that updates with the library. */
+export function useAllKnownTracks(enabled = true): ViewTrack[] {
+  const lib = useLibrary(useShallow(pick));
+  return useMemo(() => (enabled ? allKnownTracks(lib) : []), [lib, enabled]);
 }
 
 export function getView(uid: string): ViewTrack | undefined {
@@ -108,8 +119,7 @@ export function getView(uid: string): ViewTrack | undefined {
 }
 
 /** Every track we know about (local library + loaded Spotify sources), de-duplicated by local file. */
-export function allKnownTracks(): ViewTrack[] {
-  const lib = useLibrary.getState();
+export function allKnownTracks(lib: LibSlice = useLibrary.getState()): ViewTrack[] {
   const seen = new Set<string>();
   const out: ViewTrack[] = [];
   for (const src of Object.keys(lib.tracks) as SourceId[]) {

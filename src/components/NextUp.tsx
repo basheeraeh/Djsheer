@@ -7,7 +7,7 @@ import { bestTempos, meetPoint, stretchTo, tempoHistogram, MAX_STRETCH } from '.
 import { buildOrder, enqueue, moveInQueue, planProgress, removeFromQueue, saveOrderToSpotify, setAutomix } from '../state/automix';
 import { loadTrack, setTempo } from '../state/deckActions';
 import { useDecks, useLibrary, useMix, useSpotify, useUi, type Panel } from '../state/stores';
-import { getView, useSourceTracks, type ViewTrack } from '../state/views';
+import { getView, useAllKnownTracks, useSourceTracks, type ViewTrack } from '../state/views';
 import { Art, KeyChip, VerdictTag } from './bits';
 import { loadToFreeDeck, playFromYouTube, previewOnSpotify, YouTubeButton } from './Library';
 
@@ -97,23 +97,34 @@ function TrackLine({ t, right, actions }: { t: ViewTrack; right?: ReactNode; act
 
 function Suggestions() {
   const source = useLibrary((s) => s.source);
-  const pool = useSourceTracks(source);
+  const [everywhere, setEverywhere] = useState(true);
+  const fromSource = useSourceTracks(source);
+  const fromAll = useAllKnownTracks(everywhere);
+  const pool = everywhere ? fromAll : fromSource;
   const ref = useReference();
   const [onlyReady, setOnlyReady] = useState(false);
   const list = useMemo(() => {
     if (!ref) return [];
-    return suggestNext(ref, onlyReady ? pool.filter((p) => p.playable) : pool, {}, 40);
+    // The same song can be listed twice (its file and its Spotify entry); never suggest it after itself.
+    const self = new Set([ref.uid, ref.localKey && `l:${ref.localKey}`, ref.spotifyId && `s:${ref.spotifyId}`]);
+    const candidates = pool.filter((p) => !self.has(p.uid) && !(ref.localKey && p.localKey === ref.localKey) && (!onlyReady || p.playable));
+    return suggestNext(ref, candidates, {}, 40);
   }, [ref?.uid, ref?.bpm, ref?.key?.pc, ref?.key?.mode, pool, onlyReady]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!ref) return <p className="empty">Load or select a track and the best follow-ups from this playlist show up here, ranked by tempo, key and energy.</p>;
+  if (!ref) return <p className="empty">Load or select a track and the best follow-ups from your music show up here, ranked by tempo, key and energy. Press Auto sync in the mixer to beat match the two decks.</p>;
   return (
     <>
       <div className="ref">
         <span className="ref-label">Mixing out of</span>
         <TrackLine t={ref} right={<KeyChip k={ref.key} size="sm" />} />
-        <label className="check">
-          <input type="checkbox" checked={onlyReady} onChange={(e) => setOnlyReady(e.target.checked)} /> Only tracks I can mix now
-        </label>
+        <div className="ref-opts">
+          <label className="check">
+            <input type="checkbox" checked={everywhere} onChange={(e) => setEverywhere(e.target.checked)} /> All my music
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={onlyReady} onChange={(e) => setOnlyReady(e.target.checked)} /> Only tracks I can mix now
+          </label>
+        </div>
       </div>
       <div className="scroll">
         {list.map(({ track, t }) => (
@@ -135,7 +146,7 @@ function Suggestions() {
             </div>
           </div>
         ))}
-        {!list.length && <p className="empty">No other tracks in this source yet.</p>}
+        {!list.length && <p className="empty">{everywhere ? 'No other tracks yet. Add a music folder to get suggestions.' : 'No other tracks in this source yet.'}</p>}
       </div>
     </>
   );
