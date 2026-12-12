@@ -1,6 +1,6 @@
 # Djsheer
 
-A two-deck DJ mixing app with beat sync, a 4×4 performance pad station, Auto Mix and Spotify-aware track sorting. It runs in the browser or as a Windows desktop app.
+A two-deck DJ mixing app with beat sync, a 4×4 performance pad station, Auto Mix and Spotify-aware track sorting. It runs in the browser or as a Windows or Mac desktop app.
 
 The decks play your own audio files: Djsheer works out BPM, key and beatgrids on your computer. Spotify supplies your playlists, track matching, suggestions and saving sorted playlists; tracks you only have on Spotify can be played on YouTube.
 
@@ -22,6 +22,18 @@ npm run dist:win
 ```
 
 This writes an installer and a portable `.exe` to `release/`. They aren't code-signed, so Windows SmartScreen asks you to confirm the first time (More info, then Run anyway).
+
+## Build the Mac app
+
+Mac apps can only be packaged on a Mac. With one, run:
+
+```sh
+npm run dist:mac
+```
+
+This writes a `.dmg` to `release/` that runs on both Apple silicon and Intel Macs. Without a Mac, GitHub builds it: open the repo's Actions tab, choose **Mac app**, click Run workflow, and download `Djsheer-mac` from the finished run.
+
+The app isn't notarized by Apple, so macOS blocks it the first time. Try to open it once, then go to System Settings → Privacy & Security and click **Open Anyway**.
 
 ## Connect Spotify
 

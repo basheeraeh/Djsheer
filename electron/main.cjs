@@ -10,6 +10,7 @@ const ORIGIN = `http://127.0.0.1:${PORT}`;
 const ROOT = path.join(__dirname, '..', 'dist');
 // Requests from the app window carry this marker; the user's own browser doesn't.
 const UA_MARK = 'DjsheerDesktop';
+const IS_MAC = process.platform === 'darwin';
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -106,6 +107,35 @@ function sendYtState() {
   if (win && !win.isDestroyed()) win.webContents.send('yt:state', { open, playing: open && ytPlaying });
 }
 
+/** The few browser buttons the YouTube window needs, as menu items. */
+function ytMenuItems() {
+  const act = (fn) => () => {
+    if (ytWin && !ytWin.isDestroyed()) fn(ytWin.webContents);
+  };
+  return [
+    { label: '← Back', accelerator: IS_MAC ? 'Cmd+[' : 'Alt+Left', click: act((wc) => wc.navigationHistory.canGoBack() && wc.navigationHistory.goBack()) },
+    { label: 'Forward →', accelerator: IS_MAC ? 'Cmd+]' : 'Alt+Right', click: act((wc) => wc.navigationHistory.canGoForward() && wc.navigationHistory.goForward()) },
+    { label: 'Reload', accelerator: IS_MAC ? 'Cmd+R' : 'F5', click: act((wc) => wc.reload()) },
+    { label: 'Open in your browser', accelerator: 'CmdOrCtrl+Shift+O', click: act((wc) => void shell.openExternal(wc.getURL())) },
+  ];
+}
+
+/**
+ * Windows gets no app menu. A Mac has one menu bar for every window, and copy, paste and quit
+ * shortcuts only work when they're in it, so it carries those and the YouTube buttons.
+ */
+function setAppMenu() {
+  if (!IS_MAC) return Menu.setApplicationMenu(null);
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([
+      { role: 'appMenu' },
+      { role: 'editMenu' },
+      { label: 'YouTube', submenu: ytMenuItems() },
+      { label: 'Window', role: 'window', submenu: [{ role: 'minimize' }, { role: 'zoom' }, { role: 'togglefullscreen' }, { type: 'separator' }, { role: 'front' }] },
+    ]),
+  );
+}
+
 /** Spotify-only tracks play on YouTube's own site, in a window of Djsheer's. */
 function openYouTube(url) {
   if (ytWin && !ytWin.isDestroyed()) {
@@ -127,14 +157,8 @@ function openYouTube(url) {
   if (chromeUA) wc.setUserAgent(chromeUA);
   // No browser chrome here, so the window gets the few browser buttons it needs. A video that
   // won't play in Djsheer (some are DRM-protected) can still be opened in the user's browser.
-  ytWin.setMenu(
-    Menu.buildFromTemplate([
-      { label: '← Back', accelerator: 'Alt+Left', click: () => wc.navigationHistory.canGoBack() && wc.navigationHistory.goBack() },
-      { label: 'Forward →', accelerator: 'Alt+Right', click: () => wc.navigationHistory.canGoForward() && wc.navigationHistory.goForward() },
-      { label: 'Reload', accelerator: 'F5', click: () => wc.reload() },
-      { label: 'Open in your browser', accelerator: 'CmdOrCtrl+Shift+O', click: () => void shell.openExternal(wc.getURL()) },
-    ]),
-  );
+  // On a Mac they're in the menu bar instead: windows there have no menus of their own.
+  if (!IS_MAC) ytWin.setMenu(Menu.buildFromTemplate(ytMenuItems()));
   wc.setWindowOpenHandler(({ url }) => {
     if (isYouTube(url)) void wc.loadURL(url);
     else if (isHttp(url)) void shell.openExternal(url);
@@ -239,7 +263,7 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.whenReady().then(async () => {
-    Menu.setApplicationMenu(null);
+    setAppMenu();
     const baseUA = session.defaultSession.getUserAgent();
     chromeUA = baseUA.replace(/\s(Electron|djsheer|Djsheer)\/\S+/g, '');
     session.defaultSession.setUserAgent(`${baseUA} ${UA_MARK}`);
